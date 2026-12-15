@@ -112,7 +112,7 @@ section:first-child .sec-head{margin-top:10px}
 .svg-star{fill:none;stroke:currentColor;stroke-width:1.7;stroke-linejoin:round}
 .ic-star.on .svg-star,.mark-btn-star.on .svg-star{fill:currentColor}
 .ic-apple{border:0;color:#fff;background:linear-gradient(145deg,#fc5c7d,#fa2d48)}
-/* 配信なし（検索リンクのみ）はグレーアウト。タップで検索は開ける */
+/* 日本で配信なし（検索リンクのみ／USストアのみ）はグレーアウト。タップでは開ける */
 .ic-apple.search-only{background:var(--nodist-bg);border:1px solid var(--nodist-line);color:var(--nodist-fg)}
 .ic-yt{background:var(--surface)}
 .ic-check svg{width:15px;height:15px}
@@ -495,18 +495,26 @@ function markIconBtns(d){
     '<button class="ic ic-star'+(s?" on":"")+'" data-act="star" data-i="'+d._i+'"'+
       ' aria-pressed="'+s+'" aria-label="'+esc(titleOf(d))+' をお気に入り" title="お気に入り">'+STAR_SVG+'</button>';
 }
+function appleKind(d){
+  if(!d.direct)return "search";
+  return d.apple.indexOf("music.apple.com/us/")>=0?"us":"jp";
+}
 function appleIconBtn(d){
-  return '<a class="ic ic-apple'+(d.direct?"":" search-only")+'" href="'+esc(d.apple)+
-    '" target="_blank" rel="noopener" aria-label="'+(d.direct?"Apple Musicで開く":"Apple Musicに配信なし、検索を開く")+
-    '" title="'+(d.direct?"Apple Musicで開く":"Apple Musicに配信なし（検索）")+'">'+APPLE_SVG+'</a>';
+  var k=appleKind(d);
+  var label=k==="jp"?"Apple Musicで開く":k==="us"?"日本では配信なし、USストアを開く":"Apple Musicに配信なし、検索を開く";
+  var title=k==="jp"?"Apple Musicで開く":k==="us"?"日本では配信なし（USストア）":"Apple Musicに配信なし（検索）";
+  return '<a class="ic ic-apple'+(k==="jp"?"":" search-only")+'" href="'+esc(d.apple)+
+    '" target="_blank" rel="noopener" aria-label="'+label+
+    '" title="'+title+'">'+APPLE_SVG+'</a>';
 }
 function ytIconBtn(d){
   return '<a class="ic ic-yt" href="'+esc(d.yt)+'" target="_blank" rel="noopener"'+
     ' aria-label="YouTubeで検索" title="YouTubeで検索">'+YT_SVG+'</a>';
 }
 function appleSheetBtn(d){
-  return '<a class="btn btn-apple'+(d.direct?"":" search-only")+'" href="'+esc(d.apple)+
-    '" target="_blank" rel="noopener">'+APPLE_SVG+(d.direct?"Apple Music":"Appleで検索")+'</a>';
+  var k=appleKind(d);
+  return '<a class="btn btn-apple'+(k==="jp"?"":" search-only")+'" href="'+esc(d.apple)+
+    '" target="_blank" rel="noopener">'+APPLE_SVG+(k==="search"?"Appleで検索":"Apple Music")+'</a>';
 }
 function ytSheetBtn(d){
   return '<a class="btn btn-yt" href="'+esc(d.yt)+'" target="_blank" rel="noopener">'+
@@ -691,7 +699,8 @@ function openSheet(d){
       d.cites.map(function(c,i){return citationHtml(d,c,i);}).join("")+'</div>'+
     memoHtml(d)+
     '<div class="s-btns">'+appleSheetBtn(d)+ytSheetBtn(d)+
-    (d.direct?"":'<div class="s-note">Apple Musicに配信がないので検索が開くよ</div>')+
+    (appleKind(d)==="us"?'<div class="s-note">日本では配信がないのでUSストアが開くよ</div>':
+     appleKind(d)==="search"?'<div class="s-note">Apple Musicに配信がないので検索が開くよ</div>':"")+
     '</div>';
   document.getElementById("overlay").classList.add("on");
   document.getElementById("sheet").classList.add("on");
@@ -800,35 +809,77 @@ function reflowMyBody(body){
   myReflowCache[body]=result;
   return result;
 }
+/* 言及を含む文＋その前後1文ずつの範囲を返す。
+   文の区切りは句点・感嘆符・疑問符・改行。 */
+function sentenceWindow(text,a,ae){
+  var segs=[],start=0,i=0,n=text.length;
+  function push(s,e){
+    while(s<e&&" \t\r\n　".indexOf(text.charAt(s))>=0)s++;
+    while(e>s&&" \t\r\n　".indexOf(text.charAt(e-1))>=0)e--;
+    if(s<e)segs.push([s,e]);
+  }
+  while(i<n){
+    var ch=text.charAt(i);
+    if(ch==="\n"){push(start,i);i++;start=i;continue;}
+    if("。！？!?".indexOf(ch)>=0){
+      var j=i+1;
+      while(j<n&&"。！？!?".indexOf(text.charAt(j))>=0)j++;
+      while(j<n&&"」』）)】〕〉》”’".indexOf(text.charAt(j))>=0)j++;
+      while(j<n&&"。！？!?".indexOf(text.charAt(j))>=0)j++;
+      push(start,j);i=j;start=j;continue;
+    }
+    i++;
+  }
+  push(start,n);
+  for(var k=0;k<segs.length;k++){
+    if(a<segs[k][1]&&ae>segs[k][0]){
+      return [segs[Math.max(0,k-1)][0],
+        segs[Math.min(segs.length-1,k+1)][1]];
+    }
+  }
+  return null;
+}
 function renderLightbox(){
   if(!currentCite)return;
   var d=currentCite.d,c=currentCite.c;
   var body=BODIES[String(c.body)]||"";
   var excerpt=body.slice(c.start,c.end);
-  var text,spans;
-  if(c.m==="夢遊調書"){
-    var rf=reflowMyBody(body);
-    if(lbExpanded){
-      text=rf.text;
-      spans=(c.spans||[]).map(function(sp){
-        return [rf.map[sp[0]+c.start],rf.map[sp[1]+c.start],sp[2]];});
-    }else{
-      var base=rf.map[c.start],off=c.start>0?1:0;
-      var slice=rf.text.slice(base,rf.map[c.end]);
-      var lead=(slice.match(/^\n+/)||[""])[0].length;
-      slice=slice.slice(lead).replace(/\n+$/,"");
-      text=(c.start>0?"…":"")+slice+(c.end<body.length?"…":"");
-      spans=(c.spans||[]).map(function(sp){
-        return [rf.map[sp[0]+c.start]-base-lead+off,
-          rf.map[sp[1]+c.start]-base-lead+off,sp[2]];});
-    }
-  }else if(lbExpanded){
-    text=body;
-    spans=(c.spans||[]).map(function(sp){return [sp[0]+c.start,sp[1]+c.start,sp[2]];});
+  var text,spans,hasMore;
+  var isMy=c.m==="夢遊調書";
+  var rf=isMy?reflowMyBody(body):null;
+  var fullText=isMy?rf.text:body;
+  var absSpans=(c.spans||[]).map(function(sp){
+    return isMy?[rf.map[sp[0]+c.start],rf.map[sp[1]+c.start],sp[2]]
+      :[sp[0]+c.start,sp[1]+c.start,sp[2]];});
+  var win=absSpans.length?
+    sentenceWindow(fullText,absSpans[0][0],absSpans[0][1]):null;
+  if(lbExpanded){
+    text=fullText;spans=absSpans;
+    hasMore=win?(win[0]>0||win[1]<fullText.length)
+      :body.length>excerpt.length;
+  }else if(win){
+    var leadOff=win[0]>0?1:0;
+    text=(win[0]>0?"…":"")+fullText.slice(win[0],win[1])+
+      (win[1]<fullText.length?"…":"");
+    spans=absSpans.filter(function(sp){
+      return sp[1]>win[0]&&sp[0]<win[1];}).map(function(sp){
+      return [Math.max(sp[0],win[0])-win[0]+leadOff,
+        Math.min(sp[1],win[1])-win[0]+leadOff,sp[2]];});
+    hasMore=win[0]>0||win[1]<fullText.length;
+  }else if(isMy){
+    var base=rf.map[c.start],off=c.start>0?1:0;
+    var slice=rf.text.slice(base,rf.map[c.end]);
+    var lead=(slice.match(/^\n+/)||[""])[0].length;
+    slice=slice.slice(lead).replace(/\n+$/,"");
+    text=(c.start>0?"…":"")+slice+(c.end<body.length?"…":"");
+    spans=absSpans.map(function(sp){
+      return [sp[0]-base-lead+off,sp[1]-base-lead+off,sp[2]];});
+    hasMore=body.length>excerpt.length;
   }else{
     text=(c.start>0?"…":"")+excerpt+(c.end<body.length?"…":"");
     var off2=c.start>0?1:0;
     spans=(c.spans||[]).map(function(sp){return [sp[0]+off2,sp[1]+off2,sp[2]];});
+    hasMore=body.length>excerpt.length;
   }
   var extLabel=c.m==="夢遊調書"?"PDFを開く ↗︎":(c.m==="FM香川ラジオ"?"掲載ページを開く ↗︎":"元の記事を開く ↗︎");
   var meta=[citeDate(c),"種別 "+c.kind];
@@ -841,16 +892,13 @@ function renderLightbox(){
     (c.url?'<a class="lb-ext" href="'+esc(c.url)+'" target="_blank" rel="noopener">'+extLabel+'</a>'+(c.check?qmarkHtml():""):"")+
     (c.status==="not_found"?'<div class="lb-note">言及箇所を特定できず（冒頭を表示）</div>':"")+
     '<div class="lb-body">'+highlightedHtml(text,spans)+'</div>'+
-    (body.length>excerpt.length?
+    (hasMore?
       '<button class="lb-more" id="lbMore">'+(lbExpanded?"戻る":"全文を読む")+'</button>':"");
   var more=document.getElementById("lbMore");
   if(more)more.onclick=function(){
     if(lbExpanded){closeLightbox(false);return;}
     lbExpanded=true;renderLightbox();
-    var box=document.getElementById("lightbox");
-    var mark=box.querySelector(".lb-body mark");
-    if(mark)box.scrollTop=Math.max(0,mark.offsetTop-box.clientHeight/2);
-    else box.scrollTop=0;
+    document.getElementById("lightbox").scrollTop=0;
   };
 }
 function openLightbox(d,c,trigger){
